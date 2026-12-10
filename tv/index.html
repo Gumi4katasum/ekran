@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Екрани · плеър</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; color: #fff; overflow: hidden; cursor: none;
+    font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  .view { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+  .hidden { display: none !important; }
+  .center { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-orient: vertical; -webkit-flex-direction: column; flex-direction: column;
+    -webkit-box-align: center; -webkit-align-items: center; align-items: center; -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center; text-align: center; }
+
+  #pair { background: #1f1f1f; }
+  #pair .brand { font-size: 2.2vw; color: #b4b2a9; margin-bottom: 2vh; }
+  #pair .code { font-size: 12vw; font-weight: 500; letter-spacing: 2vw; line-height: 1.1; }
+  #pair .help { font-size: 2.6vw; color: #d3d1c7; margin-top: 3vh; padding: 0 6vw; }
+  #pair .small { font-size: 1.8vw; color: #888780; margin-top: 2vh; }
+
+  #empty { background: #1f1f1f; }
+  #empty .title { font-size: 4vw; font-weight: 500; }
+  #empty .help { font-size: 2.2vw; color: #b4b2a9; margin-top: 2vh; padding: 0 8vw; }
+
+  .layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: #000; opacity: 0;
+    -webkit-transition: opacity 0.8s ease; transition: opacity 0.8s ease; }
+  .layer.on { opacity: 1; }
+  .layer img, .layer video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  .layer iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+
+  .qr { background: #fff; color: #1f1f1f; }
+  .qr .qrimg { width: 45vh; height: 45vh; }
+  .qr .qrimg img { width: 100%; height: 100%; position: static; image-rendering: pixelated; }
+  .qr .t { font-size: 4vw; font-weight: 500; margin-top: 4vh; padding: 0 6vw; }
+  .qr .c { font-size: 2.4vw; color: #5f5e5a; margin-top: 1.5vh; padding: 0 6vw; }
+
+  .rev { background: #f1efe8; color: #2c2c2a; padding: 6vh 6vw; box-sizing: border-box; }
+  .rev .head { font-size: 3.4vw; font-weight: 500; margin-bottom: 4vh; }
+  .rev .item { background: #fff; border-radius: 1.5vw; padding: 3vh 3vw; margin-bottom: 3vh; text-align: left; width: 80vw; box-sizing: border-box; }
+  .rev .stars { color: #ba7517; font-size: 2.6vw; letter-spacing: 0.4vw; }
+  .rev .text { font-size: 2.2vw; margin-top: 1vh; line-height: 1.4; }
+  .rev .who { font-size: 1.8vw; color: #5f5e5a; margin-top: 1vh; }
+
+  #hint { position: absolute; bottom: 3vh; left: 0; right: 0; text-align: center; font-size: 1.6vw; color: #888780; }
+  #net { position: absolute; top: 2vh; right: 2vw; width: 1.2vw; height: 1.2vw; border-radius: 50%; background: #e24b4a; }
+</style>
+</head>
+<body>
+  <div id="pair" class="view center hidden">
+    <div class="brand">Екрани</div>
+    <div class="code" id="pairCode">······</div>
+    <div class="help">Въведете кода в таблото, раздел „Екрани“</div>
+    <div class="small" id="pairSmall">Свързване…</div>
+  </div>
+
+  <div id="empty" class="view center hidden">
+    <div class="title" id="emptyTitle"></div>
+    <div class="help">Още няма съдържание за този екран. Изберете плейлист от таблото.</div>
+  </div>
+
+  <div id="stage" class="view hidden">
+    <div class="layer" id="layerA"></div>
+    <div class="layer" id="layerB"></div>
+  </div>
+
+  <div id="hint" class="hidden">Натиснете OK за цял екран</div>
+  <div id="net" class="hidden"></div>
+
+  <script src="../config.js"></script>
+  <script src="qrcode.js"></script>
+  <script src="player.js"></script>
+</body>
+</html>

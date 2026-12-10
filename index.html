@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Екрани · табло</title>
+<style>
+  :root {
+    --bg: #f5f4f0; --card: #ffffff; --text: #1f1f1e; --muted: #6b6a65; --line: #e3e1da; --line-strong: #c9c6bc;
+    --accent: #1f1f1e; --on-accent: #ffffff; --ok-bg: #e6f2e0; --ok: #2f6a12; --bad-bg: #fbe9e8; --bad: #a32d2d;
+    --warn-bg: #fbf1dc; --warn: #7a4a06; --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #1f1f1e; --text: #f0efe9; --muted: #a3a29b; --line: #2f2f2d; --line-strong: #46453f;
+      --accent: #f0efe9; --on-accent: #161615; --ok-bg: #1d2e14; --ok: #9fd27a; --bad-bg: #3a1c1b; --bad: #f09595; --warn-bg: #3a2a0d; --warn: #f2c26b; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.5 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 0 14px 60px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; }
+  header .org { font-weight: 600; font-size: 17px; }
+  header .sub { font-size: 13px; color: var(--muted); }
+  nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--line); margin-bottom: 14px; position: sticky; top: 0; background: var(--bg); z-index: 2; }
+  nav a { text-align: center; padding: 10px 0; color: var(--muted); text-decoration: none; font-size: 15px; border-bottom: 2px solid transparent; }
+  nav a.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .row.wrap-ok { flex-wrap: wrap; }
+  .stack > * + * { margin-top: 8px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .small { font-size: 13px; }
+  .title { font-weight: 600; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.bad { background: var(--bad-bg); color: var(--bad); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  button, .btn { font: inherit; font-size: 15px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text);
+    border-radius: var(--radius); padding: 8px 12px; cursor: pointer; min-height: 40px; }
+  button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  button.danger { color: var(--bad); border-color: var(--bad); }
+  button.ghost { border-color: transparent; background: transparent; }
+  button.icon { min-width: 40px; padding: 6px 8px; }
+  button:disabled { opacity: .5; cursor: default; }
+  input, select, textarea { font: inherit; font-size: 16px; width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong);
+    border-radius: var(--radius); background: var(--card); color: var(--text); min-height: 42px; }
+  textarea { min-height: 70px; resize: vertical; }
+  label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 4px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .dashed { border: 1px dashed var(--line-strong); background: transparent; width: 100%; text-align: left; }
+  .thumb { width: 96px; height: 54px; border-radius: 6px; background: #2c2c2a; flex: none; object-fit: cover; display: flex;
+    align-items: center; justify-content: center; color: #d3d1c7; font-size: 12px; overflow: hidden; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .grow { flex: 1; min-width: 0; }
+  .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dur { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); white-space: nowrap; }
+  .dur input { width: 76px; min-height: 36px; padding: 4px 8px; }
+  #msg { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 92vw; padding: 10px 14px; border-radius: var(--radius);
+    font-size: 15px; z-index: 10; display: none; }
+  #msg.ok { display: block; background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok); }
+  #msg.err { display: block; background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad); }
+  .auth { max-width: 380px; margin: 12vh auto 0; }
+  .center { text-align: center; }
+  .code-input { font-size: 26px; letter-spacing: 6px; text-align: center; }
+  .item-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .item-row:first-child { border-top: 0; }
+  .progress { font-size: 14px; color: var(--muted); }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+  <div class="wrap" id="app"><p class="muted center" style="margin-top: 30vh">Зареждане…</p></div>
+  <div id="msg" role="status" aria-live="polite"></div>
+  <script src="config.js"></script>
+  <script src="lib/supabase.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
