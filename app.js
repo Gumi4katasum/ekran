@@ -696,16 +696,22 @@ function playlistCard(p) {
   body.append(list);
 
   if (state.media.length) {
-    const pick = h('select', null, state.media.map((m) => h('option', { value: m.id }, `${m.title} (${KIND_LABEL[m.kind]})`)));
-    body.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, pick),
-      h('button', {
-        class: 'primary',
-        onclick: async () => {
-          const pos = items.length ? Math.max(...items.map((i) => i.position)) + 1 : 1;
-          const ok = await run('', async () => { must(await sb.from('ekran_playlist_items').insert({ playlist_id: p.id, media_id: pick.value, position: pos })); return true; });
-          if (ok) { say('Добавено'); await refresh(); }
-        },
-      }, 'Добави')));
+    // Избирате от списъка → веднага се добавя в края на плейлиста (без отделен бутон).
+    const pick = h('select', {
+      class: 'add-pick',
+      value: '',
+      onchange: async (e) => {
+        const mediaId = e.target.value;
+        if (!mediaId) return;
+        e.target.disabled = true;
+        const pos = items.length ? Math.max(...items.map((i) => i.position)) + 1 : 1;
+        const ok = await run('', async () => { must(await sb.from('ekran_playlist_items').insert({ playlist_id: p.id, media_id: mediaId, position: pos })); return true; });
+        if (ok) { say('Добавено в плейлиста'); await refresh(); } else { e.target.disabled = false; e.target.value = ''; }
+      },
+    },
+    h('option', { value: '' }, '+ Добави от съдържанието…'),
+    state.media.map((m) => h('option', { value: m.id }, `${m.title} (${KIND_LABEL[m.kind]})`)));
+    body.append(pick);
   } else {
     body.append(h('p', { class: 'muted small' }, 'Първо качете нещо в „Съдържание“.'));
   }
