@@ -22,6 +22,8 @@
   #empty .title { font-size: 4vw; font-weight: 500; }
   #empty .help { font-size: 2.2vw; color: #b4b2a9; margin-top: 2vh; padding: 0 8vw; }
 
+  /* Зони: 1em = 1% от височината на зоната (задава се от плеъра) */
+  .zone { position: absolute; overflow: hidden; background: #000; }
   .layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: #000; opacity: 0;
     -webkit-transition: opacity 0.8s ease; transition: opacity 0.8s ease; }
   .layer.on { opacity: 1; }
@@ -29,20 +31,37 @@
   .layer iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; background: #fff; }
 
   .qr { background: #fff; color: #1f1f1f; }
-  .qr .qrimg { width: 45vh; height: 45vh; }
+  .qr .qrimg { width: 45em; height: 45em; max-width: 80%; }
   .qr .qrimg img { width: 100%; height: 100%; position: static; image-rendering: pixelated; }
-  .qr .t { font-size: 4vw; font-weight: 500; margin-top: 4vh; padding: 0 6vw; }
-  .qr .c { font-size: 2.4vw; color: #5f5e5a; margin-top: 1.5vh; padding: 0 6vw; }
+  .qr .t { font-size: 7em; font-weight: 500; margin-top: 0.5em; padding: 0 5%; }
+  .qr .c { font-size: 4.3em; color: #5f5e5a; margin-top: 0.3em; padding: 0 5%; }
 
-  .rev { background: #f1efe8; color: #2c2c2a; padding: 6vh 6vw; box-sizing: border-box; }
-  .rev .head { font-size: 3.4vw; font-weight: 500; margin-bottom: 4vh; }
-  .rev .item { background: #fff; border-radius: 1.5vw; padding: 3vh 3vw; margin-bottom: 3vh; text-align: left; width: 80vw; box-sizing: border-box; }
-  .rev .stars { color: #ba7517; font-size: 2.6vw; letter-spacing: 0.4vw; }
-  .rev .text { font-size: 2.2vw; margin-top: 1vh; line-height: 1.4; }
-  .rev .who { font-size: 1.8vw; color: #5f5e5a; margin-top: 1vh; }
+  .rev { background: #f1efe8; color: #2c2c2a; padding: 5em 5%; box-sizing: border-box; }
+  .rev .head { font-size: 6em; font-weight: 500; margin-bottom: 0.6em; }
+  .rev .item { background: #fff; border-radius: 1.5em; padding: 2.5em 3%; margin-bottom: 2.5em; text-align: left; width: 90%; box-sizing: border-box; }
+  .rev .stars { color: #ba7517; font-size: 4.5em; letter-spacing: 0.1em; }
+  .rev .text { font-size: 3.8em; margin-top: 0.3em; line-height: 1.4; }
+  .rev .who { font-size: 3.2em; color: #5f5e5a; margin-top: 0.3em; }
+
+  .panel { background: #1f1f1f; color: #fff; }
+  .clk-time { font-size: 30em; font-weight: 500; line-height: 1; letter-spacing: 0.02em; }
+  .clk-date { font-size: 9em; color: #d3d1c7; margin-top: 0.4em; padding: 0 4%; }
+  .ptext { font-weight: 500; line-height: 1.3; padding: 0 6%; white-space: pre-wrap; word-wrap: break-word; }
+  .logo-box { background: #fff; }
+  .logo-box img { position: absolute; top: 8%; left: 8%; width: 84%; height: 84%; object-fit: contain; }
+
+  .bar { background: #111; }
+  .bar .blogo { position: absolute; top: 12%; bottom: 12%; left: 1%; width: 13%; background: #fff; border-radius: 0.6em; overflow: hidden; }
+  .bar .blogo img { position: absolute; top: 8%; left: 6%; width: 88%; height: 84%; object-fit: contain; }
+  .bar .bclock { position: absolute; top: 0; bottom: 0; right: 1%; width: 14%; text-align: right; font-size: 45em; font-weight: 500; }
+  .marq { position: absolute; top: 0; bottom: 0; overflow: hidden; white-space: nowrap; font-size: 42em; }
+  .marq span { display: inline-block; padding-left: 100%;
+    -webkit-animation: marq 20s linear infinite; animation: marq 20s linear infinite; }
+  @-webkit-keyframes marq { from { -webkit-transform: translateX(0); } to { -webkit-transform: translateX(-100%); } }
+  @keyframes marq { from { transform: translateX(0); } to { transform: translateX(-100%); } }
 
   #hint { position: absolute; bottom: 3vh; left: 0; right: 0; text-align: center; font-size: 1.6vw; color: #888780; }
-  #net { position: absolute; top: 2vh; right: 2vw; width: 1.2vw; height: 1.2vw; border-radius: 50%; background: #e24b4a; }
+  #net { position: absolute; top: 2vh; right: 2vw; width: 1.2vw; height: 1.2vw; border-radius: 50%; background: #e24b4a; z-index: 5; }
 </style>
 </head>
 <body>
@@ -55,13 +74,11 @@
 
   <div id="empty" class="view center hidden">
     <div class="title" id="emptyTitle"></div>
-    <div class="help">Още няма съдържание за този екран. Изберете плейлист от таблото.</div>
+    <div class="help">Още няма съдържание за този екран. Изберете плейлист или сцена от таблото.</div>
   </div>
 
-  <div id="stage" class="view hidden">
-    <div class="layer" id="layerA"></div>
-    <div class="layer" id="layerB"></div>
-  </div>
+  <div id="stage" class="view zone hidden"></div>
+  <div id="scene" class="view hidden"></div>
 
   <div id="hint" class="hidden">Натиснете OK за цял екран</div>
   <div id="net" class="hidden"></div>

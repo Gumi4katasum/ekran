@@ -14,9 +14,17 @@ const KIND_LABEL = {
 
 const state = {
   session: null, orgs: [], orgId: null, tab: 'screens',
-  screens: [], media: [], playlists: [], items: [],
-  ui: { addScreen: false, editScreen: null, addForm: null, openPlaylist: null, busy: '' },
+  screens: [], media: [], playlists: [], items: [], scenes: [], zones: [],
+  ui: { addScreen: false, editScreen: null, addForm: null, openPlaylist: null, openScene: null, busy: '' },
 };
+
+// Подредби на сцените: зони и как се казват в таблото
+const LAYOUTS = {
+  split: { label: 'Две половини', zones: [['left', 'Лява половина'], ['right', 'Дясна половина']] },
+  main_side: { label: 'Основно + колона', zones: [['main', 'Основна зона (70%)'], ['side_top', 'Горе вдясно'], ['side_bottom', 'Долу вдясно']] },
+  main_bar: { label: 'Основно + лента', zones: [['main', 'Основна зона'], ['bar', 'Лента отдолу']] },
+};
+const ZONE_KIND = { playlist: 'Плейлист', clock: 'Часовник и дата', text: 'Текст', logo: 'Лого', empty: 'Празно' };
 
 // ---------- помощни ----------
 
@@ -118,7 +126,7 @@ function mediaById(id) { return state.media.find((m) => m.id === id); }
 // ---------- данни ----------
 
 async function loadOrgs() {
-  state.orgs = must(await sb.from('ekran_organizations').select('id,name').order('name'));
+  state.orgs = must(await sb.from('ekran_organizations').select('id,name,settings').order('name'));
   const saved = localStorage.getItem('ekran.org');
   state.orgId = (state.orgs.find((o) => o.id === saved) || state.orgs[0] || {}).id || null;
 }
@@ -126,19 +134,31 @@ async function loadOrgs() {
 async function loadAll() {
   if (!state.orgId) return;
   const org = state.orgId;
-  const [screens, media, playlists] = await Promise.all([
-    sb.from('ekran_screens').select('id,name,location,playlist_id,last_seen_at,created_at').eq('organization_id', org).order('created_at'),
+  const [screens, media, playlists, scenes] = await Promise.all([
+    sb.from('ekran_screens').select('id,name,location,playlist_id,scene_id,last_seen_at,created_at').eq('organization_id', org).order('created_at'),
     sb.from('ekran_media').select('*').eq('organization_id', org).order('created_at', { ascending: false }),
     sb.from('ekran_playlists').select('id,name,created_at').eq('organization_id', org).order('created_at'),
+    sb.from('ekran_scenes').select('id,name,layout,created_at').eq('organization_id', org).order('created_at'),
   ]);
   state.screens = must(screens);
   state.media = must(media);
   state.playlists = must(playlists);
-  state.items = state.playlists.length
-    ? must(await sb.from('ekran_playlist_items').select('id,playlist_id,media_id,position,duration_s')
-      .in('playlist_id', state.playlists.map((p) => p.id)).order('position'))
-    : [];
+  state.scenes = must(scenes);
+  const [items, zones] = await Promise.all([
+    state.playlists.length
+      ? sb.from('ekran_playlist_items').select('id,playlist_id,media_id,position,duration_s')
+        .in('playlist_id', state.playlists.map((p) => p.id)).order('position')
+      : { data: [], error: null },
+    state.scenes.length
+      ? sb.from('ekran_scene_zones').select('id,scene_id,zone,kind,playlist_id,text,settings')
+        .in('scene_id', state.scenes.map((s) => s.id))
+      : { data: [], error: null },
+  ]);
+  state.items = must(items);
+  state.zones = must(zones);
 }
+
+function currentOrg() { return state.orgs.find((o) => o.id === state.orgId) || {}; }
 
 async function refresh() { await run('', async () => { await loadAll(); }); render(); }
 
@@ -152,6 +172,7 @@ function render() {
   app.append(headerView(), navView());
   if (state.tab === 'screens') app.append(screensView());
   else if (state.tab === 'media') app.append(mediaView());
+  else if (state.tab === 'scenes') app.append(scenesView());
   else app.append(playlistsView());
 }
 
@@ -220,7 +241,7 @@ function headerView() {
 }
 
 function navView() {
-  const tabs = [['screens', 'Екрани'], ['media', 'Съдържание'], ['playlists', 'Плейлисти']];
+  const tabs = [['screens', 'Екрани'], ['media', 'Съдържание'], ['playlists', 'Плейлисти'], ['scenes', 'Сцени']];
   return h('nav', null, tabs.map(([id, label]) => h('a', { href: '#' + id, class: state.tab === id ? 'on' : '' }, label)));
 }
 
@@ -278,19 +299,28 @@ function screensView() {
 
   for (const s of state.screens) {
     if (ui.editScreen === s.id) { wrap.append(screenEditCard(s)); continue; }
+    // Екранът показва или плейлист на цял екран (p:…), или сцена (s:…).
+    const current = s.scene_id ? 's:' + s.scene_id : (s.playlist_id ? 'p:' + s.playlist_id : '');
     const select = h('select', {
-      value: s.playlist_id || '',
+      value: current,
       onchange: async (e) => {
-        const v = e.target.value || null;
-        const ok = await run('', async () => { must(await sb.from('ekran_screens').update({ playlist_id: v }).eq('id', s.id)); return true; });
-        if (ok) { s.playlist_id = v; say(v ? 'Плейлистът е сменен. Телевизорът ще го покаже до 30 секунди.' : 'Плейлистът е махнат.'); }
+        const v = e.target.value;
+        const patch = { playlist_id: v.startsWith('p:') ? v.slice(2) : null, scene_id: v.startsWith('s:') ? v.slice(2) : null };
+        const ok = await run('', async () => { must(await sb.from('ekran_screens').update(patch).eq('id', s.id)); return true; });
+        if (ok) {
+          Object.assign(s, patch);
+          say(v ? 'Сменено. Телевизорът ще го покаже до 30 секунди.' : 'Екранът вече не показва нищо.');
+        } else { e.target.value = current; }
       },
-    }, h('option', { value: '' }, '— без плейлист —'), state.playlists.map((p) => h('option', { value: p.id }, p.name)));
+    },
+    h('option', { value: '' }, '— нищо —'),
+    state.playlists.length ? h('optgroup', { label: 'Плейлист на цял екран' }, state.playlists.map((p) => h('option', { value: 'p:' + p.id }, p.name))) : null,
+    state.scenes.length ? h('optgroup', { label: 'Сцена' }, state.scenes.map((sc) => h('option', { value: 's:' + sc.id }, sc.name))) : null);
     wrap.append(h('div', { class: 'card stack' },
       h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('div', { class: 'title ellipsis' }, s.name), s.location ? h('div', { class: 'muted small ellipsis' }, s.location) : null),
         screenStatus(s)),
-      h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Плейлист'), h('div', { style: 'flex:1;max-width:260px' }, select)),
+      h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Показва'), h('div', { style: 'flex:1;max-width:260px' }, select)),
       h('div', { class: 'actions' }, h('button', { class: 'small', onclick: () => { ui.editScreen = s.id; render(); } }, 'Редактирай'))));
   }
   return wrap;
@@ -609,16 +639,19 @@ function playlistsView() {
 function playlistCard(p) {
   const ui = state.ui;
   const items = state.items.filter((i) => i.playlist_id === p.id).sort((a, b) => a.position - b.position);
-  const screens = state.screens.filter((s) => s.playlist_id === p.id).map((s) => s.name);
+  const screens = state.screens.filter((s) => s.playlist_id === p.id && !s.scene_id).map((s) => s.name);
+  const sceneIds = new Set(state.zones.filter((z) => z.kind === 'playlist' && z.playlist_id === p.id).map((z) => z.scene_id));
+  const inScenes = state.scenes.filter((sc) => sceneIds.has(sc.id)).map((sc) => sc.name);
   const open = ui.openPlaylist === p.id;
+  const usage = [screens.length ? 'на: ' + screens.join(', ') : '', inScenes.length ? 'в сцени: ' + inScenes.join(', ') : '']
+    .filter(Boolean).join(' · ') || 'не се ползва';
   const head = h('button', {
     class: 'ghost', style: 'width:100%;text-align:left;padding:0;min-height:0',
     onclick: () => { ui.openPlaylist = open ? null : p.id; render(); },
   }, h('div', { class: 'row' },
     h('div', { class: 'grow' },
       h('div', { class: 'title ellipsis' }, p.name),
-      h('div', { class: 'muted small' }, `${items.length} ${items.length === 1 ? 'елемент' : 'елемента'}`
-        + (screens.length ? ' · на: ' + screens.join(', ') : ' · не е на екран'))),
+      h('div', { class: 'muted small' }, `${items.length} ${items.length === 1 ? 'елемент' : 'елемента'} · ${usage}`)),
     h('span', { class: 'muted' }, open ? '▲' : '▼')));
   if (!open) return h('div', { class: 'card' }, head);
 
@@ -690,7 +723,8 @@ function playlistCard(p) {
     h('button', {
       class: 'small danger',
       onclick: async () => {
-        const warn = screens.length ? `\nЕкраните ${screens.join(', ')} ще останат без плейлист.` : '';
+        const warn = (screens.length ? `\nЕкраните ${screens.join(', ')} ще останат без плейлист.` : '')
+          + (inScenes.length ? `\nЗоните в сцени ${inScenes.join(', ')} ще останат празни.` : '');
         if (!confirm(`Изтриване на плейлиста „${p.name}“? Съдържанието остава в „Съдържание“.${warn}`)) return;
         const ok = await run('', async () => { must(await sb.from('ekran_playlists').delete().eq('id', p.id)); return true; });
         if (ok) { ui.openPlaylist = null; say('Плейлистът е изтрит'); await refresh(); }
@@ -713,11 +747,261 @@ async function moveItem(items, idx, dir) {
   if (ok) await refresh();
 }
 
+// ----- Сцени -----
+
+const LAYOUT_BOXES = {
+  split: { left: [0, 0, 50, 100], right: [50, 0, 50, 100] },
+  main_side: { main: [0, 0, 70, 100], side_top: [70, 0, 30, 50], side_bottom: [70, 50, 30, 50] },
+  main_bar: { main: [0, 0, 100, 86], bar: [0, 86, 100, 14] },
+};
+
+function layoutPreview(layout, labels) {
+  const boxes = LAYOUT_BOXES[layout];
+  return h('div', { class: 'lp' + (labels ? ' big' : '') }, Object.entries(boxes).map(([zone, [x, y, w, hh]]) => h('div', {
+    style: `left:${x}%;top:${y}%;width:${w}%;height:${hh}%`,
+  }, labels ? labels[zone] || '' : '')));
+}
+
+function defaultZones(layout) {
+  const firstPlaylist = state.playlists[0] ? state.playlists[0].id : null;
+  return LAYOUTS[layout].zones.map(([zone]) => {
+    if (zone === 'side_top') return { zone, kind: 'clock' };
+    if (zone === 'side_bottom') return { zone, kind: 'logo' };
+    if (zone === 'bar') return { zone, kind: 'text', text: 'Добре дошли!', settings: { clock: true, logo: true } };
+    return { zone, kind: firstPlaylist ? 'playlist' : 'empty', playlist_id: firstPlaylist };
+  });
+}
+
+function scenesView() {
+  const ui = state.ui;
+  const wrap = h('div');
+  wrap.append(orgSettingsCard());
+
+  let layout = 'main_bar';
+  const name = h('input', { placeholder: 'Например: Фоайе, Трапезария', maxLength: 120, required: true });
+  const buttons = Object.entries(LAYOUTS).map(([key, L]) => h('button', {
+    type: 'button', class: 'lp-btn' + (key === layout ? ' on' : ''), 'data-layout': key,
+    onclick: (e) => {
+      layout = key;
+      for (const b of e.currentTarget.parentNode.children) b.classList.toggle('on', b.dataset.layout === key);
+    },
+  }, layoutPreview(key), h('div', { class: 'small' }, L.label)));
+
+  wrap.append(h('form', {
+    class: 'card stack',
+    onsubmit: async (ev) => {
+      ev.preventDefault();
+      const scene = await run('', async () => must(await sb.from('ekran_scenes')
+        .insert({ organization_id: state.orgId, name: name.value.trim(), layout }).select('id').single()));
+      if (!scene) return;
+      const rows = defaultZones(layout).map((z) => ({ scene_id: scene.id, ...z }));
+      await run('', async () => must(await sb.from('ekran_scene_zones').insert(rows)));
+      ui.openScene = scene.id;
+      say('Сцената е създадена. Изберете какво да има във всяка зона.');
+      await refresh();
+    },
+  },
+  h('div', { class: 'title' }, 'Нова сцена'),
+  h('div', { class: 'grid3' }, buttons),
+  h('div', { class: 'row' }, name, h('button', { type: 'submit', class: 'primary' }, 'Създай'))));
+
+  if (!state.scenes.length) wrap.append(h('p', { class: 'muted center' }, 'Още няма сцени.'));
+  for (const sc of state.scenes) wrap.append(sceneCard(sc));
+  return wrap;
+}
+
+function orgSettingsCard() {
+  const org = currentOrg();
+  const settings = org.settings || {};
+  const fileInput = h('input', {
+    type: 'file', accept: 'image/png,image/jpeg,image/webp', style: 'display:none',
+    onchange: async (e) => {
+      const file = (e.target.files || [])[0];
+      if (!file) return;
+      const ok = await run('', async () => {
+        if (file.size > MAX_FILE) throw new Error('Логото е над 50 MB.');
+        const { blob, type, ext } = await prepareLogo(file);
+        const path = `${state.orgId}/logo-${uuid()}.${ext}`;
+        must(await sb.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: false, cacheControl: '31536000' }));
+        const saved = await saveOrgSettings({ ...settings, logo_path: path });
+        if (!saved) { await sb.storage.from(BUCKET).remove([path]); throw new Error('Само собственикът на обекта може да сменя логото.'); }
+        if (settings.logo_path) await sb.storage.from(BUCKET).remove([settings.logo_path]);
+        return true;
+      });
+      if (ok) { say('Логото е качено'); await reloadOrgs(); }
+    },
+  });
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'title' }, 'Настройки на обекта'),
+    h('div', { class: 'row', style: 'align-items:center' },
+      h('div', { class: 'logo-prev' }, settings.logo_path ? h('img', { src: publicUrl(settings.logo_path), alt: 'Лого' }) : h('span', { class: 'muted small' }, 'Няма лого')),
+      h('div', { class: 'grow stack', style: 'margin-top:0' },
+        h('div', { class: 'muted small' }, 'Логото се показва в зони „Лого“ и в лентата отдолу. Най-добре PNG с прозрачен фон.'),
+        h('div', { class: 'actions' },
+          fileInput,
+          h('button', { class: 'small', onclick: () => fileInput.click() }, settings.logo_path ? 'Смени логото' : 'Качи лого'),
+          settings.logo_path ? h('button', {
+            class: 'small danger',
+            onclick: async () => {
+              if (!confirm('Да махна ли логото?')) return;
+              const ok = await run('', async () => {
+                const next = { ...settings }; delete next.logo_path;
+                if (!await saveOrgSettings(next)) throw new Error('Само собственикът на обекта може да сменя логото.');
+                await sb.storage.from(BUCKET).remove([settings.logo_path]);
+                return true;
+              });
+              if (ok) { say('Логото е махнато'); await reloadOrgs(); }
+            },
+          }, 'Махни') : null))));
+}
+
+async function saveOrgSettings(next) {
+  // .select() връща редовете, които наистина са сменени — ако не сте собственик, няма да има такива
+  const rows = must(await sb.from('ekran_organizations').update({ settings: next }).eq('id', state.orgId).select('id'));
+  return rows && rows.length === 1;
+}
+
+async function reloadOrgs() { await run('', async () => { await loadOrgs(); await loadAll(); }); render(); }
+
+// Логото се смалява до 800 px и остава PNG, за да не се губи прозрачността.
+async function prepareLogo(file) {
+  const { img, url } = await loadImage(file);
+  try {
+    const scale = Math.min(1, 800 / Math.max(img.naturalWidth, img.naturalHeight));
+    if (scale === 1 && file.size < 500 * 1024) return { blob: file, type: file.type, ext: file.type.split('/')[1].replace('jpeg', 'jpg') };
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Грешка при обработка на логото.'))), 'image/png'));
+    return { blob, type: 'image/png', ext: 'png' };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function playlistHasVideo(playlistId) {
+  return state.items.some((i) => i.playlist_id === playlistId && (mediaById(i.media_id) || {}).kind === 'video');
+}
+
+function sceneCard(sc) {
+  const ui = state.ui;
+  const L = LAYOUTS[sc.layout];
+  const zones = state.zones.filter((z) => z.scene_id === sc.id);
+  const zoneOf = (key) => zones.find((z) => z.zone === key);
+  const screens = state.screens.filter((s) => s.scene_id === sc.id).map((s) => s.name);
+  const open = ui.openScene === sc.id;
+  const head = h('button', {
+    class: 'ghost', style: 'width:100%;text-align:left;padding:0;min-height:0',
+    onclick: () => { ui.openScene = open ? null : sc.id; render(); },
+  }, h('div', { class: 'row' },
+    h('div', { style: 'width:72px;flex:none' }, layoutPreview(sc.layout)),
+    h('div', { class: 'grow' },
+      h('div', { class: 'title ellipsis' }, sc.name),
+      h('div', { class: 'muted small' }, L.label + ' · ' + (screens.length ? 'на: ' + screens.join(', ') : 'не е на екран'))),
+    h('span', { class: 'muted' }, open ? '▲' : '▼')));
+  if (!open) return h('div', { class: 'card' }, head);
+
+  const labels = Object.fromEntries(L.zones.map(([key, label]) => {
+    const z = zoneOf(key);
+    let what = z ? ZONE_KIND[z.kind] : 'Празно';
+    if (z && z.kind === 'playlist') what = playlistName(z.playlist_id) || 'без плейлист';
+    return [key, what];
+  }));
+
+  const body = h('div', { class: 'stack', style: 'margin-top:10px' }, layoutPreview(sc.layout, labels));
+
+  const videoZones = zones.filter((z) => z.kind === 'playlist' && z.playlist_id && playlistHasVideo(z.playlist_id));
+  if (videoZones.length > 1) {
+    body.append(h('div', { class: 'badge warn', style: 'display:block;border-radius:var(--radius);padding:8px 10px;font-size:14px;white-space:normal' },
+      'Видео в повече от една зона може да натовари по-слабите телевизори. По-добре видео само в една зона.'));
+  }
+
+  for (const [key, label] of L.zones) body.append(zoneEditor(sc, key, label, zoneOf(key)));
+
+  body.append(h('div', { class: 'actions' },
+    h('button', {
+      class: 'small',
+      onclick: async () => {
+        const t = prompt('Ново име на сцената', sc.name);
+        if (!t || !t.trim()) return;
+        const ok = await run('', async () => { must(await sb.from('ekran_scenes').update({ name: t.trim().slice(0, 120) }).eq('id', sc.id)); return true; });
+        if (ok) { say('Записано'); await refresh(); }
+      },
+    }, 'Преименувай'),
+    h('button', {
+      class: 'small danger',
+      onclick: async () => {
+        const warn = screens.length ? `\nЕкраните ${screens.join(', ')} ще останат без съдържание.` : '';
+        if (!confirm(`Изтриване на сцената „${sc.name}“? Плейлистите и съдържанието остават.${warn}`)) return;
+        const ok = await run('', async () => { must(await sb.from('ekran_scenes').delete().eq('id', sc.id)); return true; });
+        if (ok) { ui.openScene = null; say('Сцената е изтрита'); await refresh(); }
+      },
+    }, 'Изтрий сцената')));
+
+  return h('div', { class: 'card' }, head, body);
+}
+
+async function saveZone(sc, key, z, patch) {
+  const ok = await run('', async () => {
+    if (z) must(await sb.from('ekran_scene_zones').update(patch).eq('id', z.id));
+    else must(await sb.from('ekran_scene_zones').insert({ scene_id: sc.id, zone: key, ...patch }));
+    return true;
+  });
+  if (ok) { say('Записано. Телевизорът ще го покаже до 30 секунди.'); await refresh(); }
+}
+
+function zoneEditor(sc, key, label, z) {
+  const isBar = key === 'bar';
+  const kinds = isBar ? ['text', 'clock', 'logo', 'empty'] : ['playlist', 'clock', 'text', 'logo', 'empty'];
+  const kind = z ? z.kind : 'empty';
+  const kindSel = h('select', {
+    value: kind,
+    onchange: (e) => {
+      const k = e.target.value;
+      const patch = { kind: k, playlist_id: k === 'playlist' ? (z && z.playlist_id) || (state.playlists[0] || {}).id || null : null };
+      if (k === 'text' && isBar && !(z && z.settings && Object.keys(z.settings).length)) patch.settings = { clock: true, logo: true };
+      saveZone(sc, key, z, patch);
+    },
+  }, kinds.map((k) => h('option', { value: k }, isBar && k === 'text' ? 'Бягащ текст' : ZONE_KIND[k])));
+
+  const extra = [];
+  if (kind === 'playlist') {
+    if (!state.playlists.length) extra.push(h('div', { class: 'muted small' }, 'Първо създайте плейлист в „Плейлисти“.'));
+    else {
+      extra.push(h('select', {
+        value: (z && z.playlist_id) || '',
+        onchange: (e) => saveZone(sc, key, z, { playlist_id: e.target.value || null }),
+      }, h('option', { value: '' }, '— изберете плейлист —'), state.playlists.map((p) => h('option', { value: p.id }, p.name))));
+    }
+  }
+  if (kind === 'text') {
+    const ta = h('textarea', { maxLength: 500, placeholder: isBar ? 'Добре дошли! Закуска 8:00–10:30 · Wi-Fi: …' : 'Текст, който да стои в зоната' });
+    ta.value = (z && z.text) || '';
+    extra.push(ta);
+    extra.push(h('button', { class: 'small', onclick: () => saveZone(sc, key, z, { text: ta.value.trim() || null }) }, 'Запази текста'));
+    if (isBar) {
+      const s = (z && z.settings) || {};
+      const cb = (prop, text) => h('label', { style: 'display:flex;align-items:center;gap:8px;color:var(--text);font-size:15px;margin:0' },
+        h('input', {
+          type: 'checkbox', checked: !!s[prop], style: 'width:20px;min-height:20px',
+          onchange: (e) => saveZone(sc, key, z, { settings: { ...s, [prop]: e.target.checked } }),
+        }), text);
+      extra.push(h('div', { class: 'actions' }, cb('logo', 'Лого вляво'), cb('clock', 'Часовник вдясно')));
+    }
+  }
+  if ((kind === 'logo' || (kind === 'text' && isBar && z && z.settings && z.settings.logo)) && !(currentOrg().settings || {}).logo_path) {
+    extra.push(h('div', { class: 'muted small' }, 'Още няма качено лого. Качете го в „Настройки на обекта“ по-горе.'));
+  }
+
+  return h('div', { class: 'zone-ed stack' },
+    h('div', { class: 'row' }, h('b', { class: 'small' }, label), h('div', { style: 'flex:1;max-width:220px' }, kindSel)),
+    extra);
+}
+
 // ---------- старт ----------
 
 function readTab() {
   const t = location.hash.replace('#', '');
-  state.tab = ['screens', 'media', 'playlists'].includes(t) ? t : 'screens';
+  state.tab = ['screens', 'media', 'playlists', 'scenes'].includes(t) ? t : 'screens';
 }
 
 window.addEventListener('hashchange', () => { readTab(); state.ui.addForm = null; render(); });
