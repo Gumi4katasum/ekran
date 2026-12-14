@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var PLAYER_VERSION = 2;
+  var PLAYER_VERSION = 3;
   var CFG = window.EKRAN_CONFIG;
   var TOKEN_KEY = 'ekran.deviceToken';
   var RELOADED_KEY = 'ekran.reloadedAt';
@@ -115,7 +115,103 @@
   }
   setInterval(tickClocks, 1000);
 
+  // ---------- кеш на снимки и видео ----------
+  // Всеки файл се тегли от Supabase само ВЕДНЪЖ и после се пуска от паметта на телевизора.
+  // Иначе браузърът на телевизора тегли видеото наново при всяко завъртане и изяжда трафика (лимит 5 GB/месец).
+  // Cache Storage пази файловете и след презареждане на страницата; без него (стари телевизори) — само в паметта.
+  var MEDIA_CACHE = 'ekran-media-v1';
+  var MEDIA_WAIT_MS = 20000;           // ако файлът не е изтеглен дотогава, пускаме го направо (за да не стои празно)
+  var mediaMem = {};                   // адрес -> { url: blob-адрес | null, waiters: [] }
+  var mediaStats = { net: 0, disk: 0, bytes: 0 };
+
+  function isStorageUrl(src) { return String(src).indexOf(CFG.supabaseUrl + '/storage/') === 0; }
+
+  function xhrBlob(src, cb) {
+    try {
+      var x = new XMLHttpRequest();
+      x.open('GET', src, true);
+      x.responseType = 'blob';
+      x.onload = function () {
+        if (x.status === 200 && x.response) { mediaStats.net++; mediaStats.bytes += x.response.size || 0; cb(x.response); } else { cb(null); }
+      };
+      x.onerror = function () { cb(null); };
+      x.send();
+    } catch (e) { cb(null); }
+  }
+
+  function loadBlob(src, cb) {
+    if (window.caches && window.fetch && window.Promise) {
+      var fromNet = false;
+      caches.open(MEDIA_CACHE).then(function (c) {
+        return c.match(src).then(function (hit) {
+          if (hit) { mediaStats.disk++; return hit.blob(); }
+          fromNet = true;
+          return fetch(src).then(function (r) {
+            if (!r.ok) { throw new Error('HTTP ' + r.status); }
+            return r.blob().then(function (b) {
+              mediaStats.net++; mediaStats.bytes += b.size || 0;
+              var type = b.type || r.headers.get('content-type') || '';
+              return c.put(src, new Response(b, { headers: { 'content-type': type } }))['catch'](function () {}).then(function () { return b; });
+            });
+          });
+        });
+      }).then(cb, function () { if (fromNet) { cb(null); } else { xhrBlob(src, cb); } });
+      return;
+    }
+    xhrBlob(src, cb);
+  }
+
+  // Дава адрес за пускане: от паметта, ако вече е изтеглен; иначе го тегли веднъж.
+  function mediaUrl(src, cb) {
+    if (!isStorageUrl(src) || !window.URL || !URL.createObjectURL) { return cb(src); }
+    var e = mediaMem[src];
+    if (e && e.url) { return cb(e.url); }
+    if (e) { e.waiters.push(cb); return; }
+    e = mediaMem[src] = { url: null, waiters: [cb] };
+    loadBlob(src, function (blob) {
+      if (blob) { e.url = URL.createObjectURL(blob); } else { delete mediaMem[src]; }   // неуспех → следващия път пак опит
+      var w = e.waiters; e.waiters = [];
+      for (var i = 0; i < w.length; i++) { w[i](e.url || src); }
+    });
+  }
+
+  // Чисти файловете, които вече не са в нито един плейлист/сцена на този екран.
+  function pruneMedia(used) {
+    for (var k in mediaMem) {
+      if (mediaMem.hasOwnProperty(k) && !used[k] && mediaMem[k].url) {
+        try { URL.revokeObjectURL(mediaMem[k].url); } catch (e) {}
+        delete mediaMem[k];
+      }
+    }
+    if (window.caches && window.Promise) {
+      caches.open(MEDIA_CACHE).then(function (c) {
+        return c.keys().then(function (keys) {
+          for (var i = 0; i < keys.length; i++) { if (!used[keys[i].url]) { c['delete'](keys[i]); } }
+        });
+      })['catch'](function () {});
+    }
+  }
+
+  // Тегли предварително всичко от текущото съдържание — едно по едно, за да не задръства интернета.
+  function prefetchMedia(used) {
+    var list = [];
+    for (var k in used) { if (used.hasOwnProperty(k) && isStorageUrl(k)) { list.push(k); } }
+    (function step(i) { if (i < list.length) { mediaUrl(list[i], function () { step(i + 1); }); } })(0);
+  }
+
   // ---------- слайдове ----------
+
+  // всички снимки/видеа, които този екран показва сега (плейлист или всички зони на сцената + логото)
+  function usedMedia(data) {
+    var used = {}, lists = [data.items || []], zs = (data.scene && data.scene.zones) || [];
+    for (var z = 0; z < zs.length; z++) { if (zs[z] && zs[z].items) { lists.push(zs[z].items); } }
+    for (var l = 0; l < lists.length; l++) {
+      var sl = buildSlides(lists[l]);
+      for (var i = 0; i < sl.length; i++) { if (sl[i].type === 'image' || sl[i].type === 'video') { used[sl[i].src] = true; } }
+    }
+    if (data.org && data.org.logo_path) { used[publicUrl(data.org.logo_path)] = true; }
+    return used;
+  }
 
   function buildSlides(items) {
     var out = [];
@@ -213,6 +309,20 @@
   };
 
   ZonePlayer.prototype.render = function (slide) {
+    if (slide.type !== 'image' && slide.type !== 'video') { return this.renderNow(slide); }
+    var self = this, tok = this.renderTok = (this.renderTok || 0) + 1, done = false;
+    var go = function (url) {
+      if (done || !self.alive || tok !== self.renderTok) { return; }
+      done = true; clearTimeout(slow);
+      var s = {}; for (var k in slide) { if (slide.hasOwnProperty(k)) { s[k] = slide[k]; } }
+      s.src = url;
+      self.renderNow(s);
+    };
+    var slow = setTimeout(function () { go(slide.src); }, MEDIA_WAIT_MS);
+    mediaUrl(slide.src, go);
+  };
+
+  ZonePlayer.prototype.renderNow = function (slide) {
     var self = this;
     var layer = this.front === this.a ? this.b : this.a;
     clearNode(layer);
@@ -355,7 +465,7 @@
     if (!org || !org.logo_path) { return null; }
     var i = new Image();
     i.alt = '';
-    i.src = publicUrl(org.logo_path);
+    mediaUrl(publicUrl(org.logo_path), function (u) { i.src = u; });
     return i;
   }
 
@@ -599,6 +709,8 @@
       if (sig !== lastSig) {
         lastSig = sig;
         if (data.scene) { showScene(data.scene, data.org); } else { showPlaylist(data.items || []); }
+        var used = usedMedia(data);
+        pruneMedia(used); prefetchMedia(used);
       }
       contentTimer = setTimeout(loadContent, CONTENT_POLL_MS);
     });
@@ -662,6 +774,7 @@
   // за тестове
   window.__ekran = {
     version: PLAYER_VERSION,
+    media: mediaStats,
     state: function () {
       var zs = {};
       for (var k in zones) {
